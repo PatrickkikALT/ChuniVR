@@ -5023,7 +5023,7 @@ PrefabInstance:
     - target: {fileID: -619138519582971257, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
-      objectReference: {fileID: 2100000, guid: e994ca1e943d63942ab8d4aa15cf6a17, type: 2}
+      objectReference: {fileID: 2100000, guid: 8a80f548750d57478777074c41cf5ff9, type: 2}
     - target: {fileID: 581423230610447248, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
@@ -5127,7 +5127,45 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: -1985181465294932559, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
       insertIndex: -1
       addedObject: {fileID: 195835980}
+    - targetCorrespondingSourceObject: {fileID: -5297184844590229896, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 830415202}
   m_SourcePrefab: {fileID: 100100000, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
+--- !u!1 &830415201 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: -5297184844590229896, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
+  m_PrefabInstance: {fileID: 1724871499}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &830415202
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 830415201}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3c14be65529156ebbe607fcd0fbbdef4, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  ledManager: {fileID: 830415204}
+  billboardRenderer: {fileID: 830415203}
+--- !u!23 &830415203 stripped
+MeshRenderer:
+  m_CorrespondingSourceObject: {fileID: -619138519582971257, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}
+  m_PrefabInstance: {fileID: 1724871499}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &830415204 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 1877964989656413053, guid: e52ab4bdbf2b3c025806a45527a3b821, type: 3}
+  m_PrefabInstance: {fileID: 920029913036051959}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 735205c2826836740957c50c7878f8b9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
 --- !u!4 &1724871500 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 6063837917517679404, guid: cbf4f0eb09465d24f837b0af5a79c5fa, type: 3}

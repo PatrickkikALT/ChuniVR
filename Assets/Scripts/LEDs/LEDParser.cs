@@ -1,85 +1,87 @@
-using System.Collections.Generic;
+using System;
 
-/// <summary>
-/// LEDParser handles decoding of raw byte data recieved from segatools' built in LED Pipe.
-/// Only frames from board ID 2 are currently parsed. The resulting list of LedColor structs 
-/// is used in the LEDManager to set their corresponding cells to the correct color.
-/// Dividers have not yet been implemented.
-/// </summary>
 public class LEDParser {
+  public const int LeftBoard = 0;
+  public const int RightBoard = 1;
+  public const int SliderBoard = 2;
 
-  //constants for special operator buttons
+  public const int LeftBoardSize = 53 * 3;
+  public const int RightBoardSize = 63 * 3;
+  public const int SliderBoardSize = 31 * 3;
+
   private const byte Sync = 0xE0;
   private const byte Escape = 0xD0;
+  private const int NoBoard = -1;
+  private const int AwaitingBoard = -2;
 
-  public struct LedColor {
-    public byte Blue;
-    public byte Red;
-    public byte Green;
+  private readonly object _lock = new();
+  private readonly byte[][] _incoming = CreateBuffers();
+  private readonly byte[][] _latest = CreateBuffers();
+  private readonly bool[] _hasData = new bool[3];
+  private readonly bool[] _isDirty = new bool[3];
 
-    public LedColor(byte b, byte r, byte g) {
-      Blue = b;
-      Red = r;
-      Green = g;
-    }
-  }
-  //providing this with a byte array returns a list of all the colors found in that data. 
-  //it will be up to the manager to use that to actually get the correct slider colors
-  public List<LedColor> ParseBoard(byte[] rawData) {
-    List<LedColor> ledColors = new List<LedColor>();
-    
-    for (int i = 0; i < rawData.Length; i++) {
-      if (rawData[i] == Sync && i + 1 < rawData.Length) {
-        int ptr = i + 1;
-        byte boardId = ReadByteWithEscape(rawData, ref ptr);
-        if (boardId != 2) continue; 
-        List<byte> payload = UnescapePayload(rawData, ref ptr);
-        
-        ledColors.Clear();
-        for (int j = 0; j + 2 < payload.Count; j += 3) {
-          byte b = payload[j];
-          byte r = payload[j + 1];
-          byte g = payload[j + 2];
-          ledColors.Add(new LedColor(b, r, g));
-        }
+  private int _board = NoBoard;
+  private int _count;
+  private bool _escapeNext;
 
-        i = ptr - 1; 
+  public void Parse(byte[] data, int length) {
+    for (int i = 0; i < length; i++) {
+      byte value = data[i];
+
+      if (value == Sync) {
+        _board = AwaitingBoard;
+        _count = 0;
+        _escapeNext = false;
+        continue;
+      }
+
+      if (value == Escape) {
+        _escapeNext = true;
+        continue;
+      }
+
+      if (_escapeNext) {
+        value++;
+        _escapeNext = false;
+      }
+
+      if (_board == AwaitingBoard) {
+        _board = value < _incoming.Length ? value : NoBoard;
+        continue;
+      }
+
+      if (_board == NoBoard) continue;
+
+      _incoming[_board][_count++] = value;
+
+      if (_count == _incoming[_board].Length) {
+        Publish(_board);
+        _board = NoBoard;
       }
     }
-
-
-    return ledColors;
   }
 
-  private List<byte> UnescapePayload(byte[] data, ref int ptr) {
-    List<byte> result = new List<byte>();
+  public bool TryRead(int board, byte[] destination) {
+    lock (_lock) {
+      if (!_isDirty[board]) return false;
 
-    while (ptr < data.Length && data[ptr] != Sync) {
-      byte b = data[ptr++];
-
-      if (b == Escape) {
-        if (ptr >= data.Length) break;
-        result.Add((byte)(data[ptr++] + 1));
-      }
-      else {
-        result.Add(b);
-      }
+      Buffer.BlockCopy(_latest[board], 0, destination, 0, _latest[board].Length);
+      _isDirty[board] = false;
+      return true;
     }
-
-    return result;
   }
-  
-  private byte ReadByteWithEscape(byte[] data, ref int index)
-  {
-    if (index >= data.Length) return 0;
 
-    byte value = data[index++];
+  private void Publish(int board) {
+    lock (_lock) {
+      if (_hasData[board] && _incoming[board].AsSpan().SequenceEqual(_latest[board])) return;
 
-    if (value == Escape) {
-      if (index >= data.Length) return 0;
-      return (byte)(data[index++] + 1);
+      (_incoming[board], _latest[board]) = (_latest[board], _incoming[board]);
+      _hasData[board] = true;
+      _isDirty[board] = true;
     }
+  }
 
-    return value;
+  private static byte[][] CreateBuffers() {
+    return new[] { new byte[LeftBoardSize], new byte[RightBoardSize], new byte[SliderBoardSize] };
   }
 }

@@ -1,8 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 using UnityEngine;
 
 /// <summary>
@@ -11,18 +12,25 @@ using UnityEngine;
 /// parses the data using LEDParser, and updates the colors of child GameObjects' renderers.
 /// </summary>
 public class LEDManager : MonoBehaviour {
-  private NamedPipeClientStream pipeClient;
-  private Thread readThread;
-  private bool keepReading = false;
+  private const string PipeName = "chuni_led";
+  private const int ConnectTimeoutMs = 50;
+  private const int RetryDelayMs = 500;
+  private const int SliderKeyCount = 16;
+  private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
   public List<GameObject> sortedChildren = new();
-  private List<byte> receivedData = new();
   public List<Renderer> cachedRenderers = new();
-  private readonly ConcurrentQueue<byte[]> packetQueue = new();
-  private LEDParser parser;
+
+  private readonly LEDParser _parser = new();
+  private readonly byte[] _readBuffer = new byte[4096];
+  private readonly byte[] _sliderColors = new byte[LEDParser.SliderBoardSize];
+  private readonly ManualResetEvent _stopSignal = new(false);
+  private MaterialPropertyBlock _propertyBlock;
+  private Thread _readThread;
 
   void Start() {
-    parser = new LEDParser();
-    ConnectToPipe();
+    _propertyBlock = new MaterialPropertyBlock();
+    StartReading();
 
     //get every active cell
     foreach (Transform t in transform) {
@@ -45,130 +53,91 @@ public class LEDManager : MonoBehaviour {
 
   //stop pipe to prevent garbage data
   void OnApplicationPause(bool pauseStatus) {
-    if (pauseStatus) {
-      keepReading = false;
-      readThread?.Join();
-      pipeClient?.Dispose();
-    }
-    else {
-      ConnectToPipe();
-    }
+    if (pauseStatus) StopReading();
+    else StartReading();
   }
 
-  void ConnectToPipe() {
-    try {
-      if (pipeClient != null && pipeClient.IsConnected) {
-        pipeClient.Dispose();
-      }
-
-      pipeClient = new NamedPipeClientStream(".", "chuni_led", PipeDirection.In);
-      pipeClient.Connect(5000);
-      Debug.Log("Connected to LED pipe");
-
-      //clear all leftover data to prepare for reading
-      receivedData.Clear();
-      packetQueue.Clear();
-
-      keepReading = true;
-      //again start a new thread to prevent hogging the main thread
-      readThread = new Thread(ReadFromPipe) {
-        IsBackground = true
-      };
-      readThread.Start();
-    }
-    catch (Exception e) {
-      Debug.LogError("Failed to connect to pipe: " + e.Message);
-    }
+  void OnDestroy() {
+    StopReading();
   }
 
-  void ReadFromPipe() {
-    try {
-      var rawBuffer = new byte[2048];
-      bool escapeNext = false;
-
-      while (keepReading && pipeClient.IsConnected) {
-        int bytesRead = pipeClient.Read(rawBuffer, 0, rawBuffer.Length);
-        if (bytesRead > 0) {
-          for (int i = 0; i < bytesRead; i++) {
-            byte b = rawBuffer[i];
-
-            //keep other threads from accessing this data while we are busy with it.
-            lock (receivedData) {
-              //if an escape byte is found, we need to skip it and use the next one
-              //segatools.ini:
-              //0xD0 is used as an escape character -- if you receive D0 in the output, ignore
-              //it and use the next sent byte plus one instead.
-              if (escapeNext) {
-                receivedData.Add((byte)(b + 1));
-                escapeNext = false;
-              }
-              else if (b == 0xD0) {
-                escapeNext = true;
-              }
-              else {
-                receivedData.Add(b);
-              }
-            }
-          }
-        }
-        else {
-          Thread.Sleep(1);
-        }
-      }
-    }
-    catch (Exception e) {
-      Debug.LogError("Error reading from pipe: " + e.Message);
-    }
+  public bool TryReadBoard(int board, byte[] destination) {
+    return _parser.TryRead(board, destination);
   }
 
   private void Update() {
-    if (receivedData.Count == 0) return;
+    if (!TryReadBoard(LEDParser.SliderBoard, _sliderColors)) return;
 
-    List<LEDParser.LedColor> leds;
-    //make sure no other threads can access the data while we are busy with it
-    lock (receivedData) {
-      leds = parser.ParseBoard(receivedData.ToArray());
-      //clear data after parsing to prevent duplicate data
-      receivedData.Clear();
+    for (int key = 0; key < SliderKeyCount; key++) {
+      int offset = key * 6;
+      byte blue = _sliderColors[offset];
+      byte red = _sliderColors[offset + 1];
+      byte green = _sliderColors[offset + 2];
+
+      _propertyBlock.SetColor(BaseColorId, new Color(red, green, blue));
+      SetLed(key * 2);
+      SetLed(key * 2 + 1);
     }
+  }
 
-    if (leds.Count == 0) return;
+  private void SetLed(int btn) {
+    if (btn >= cachedRenderers.Count) return;
+    cachedRenderers[btn].SetPropertyBlock(_propertyBlock);
+  }
 
-    //every index is switched between an LED and divider, so we have to only grab the LEDs.
-    int noteLedIndex = 0;
-    for (int i = 0; i < leds.Count; i++) {
-      if (i % 2 == 0 && noteLedIndex < 16) {
-        var color = leds[i];
+  private void StartReading() {
+    if (_readThread != null) return;
 
-        //index is halved, so we have to * 2 to get the correct id then use +1 for the bottom one
-        //(ids go 31 top, 32 bottom etc.)
-        int unityTop = noteLedIndex * 2;
-        int unityBottom = unityTop + 1;
+    _stopSignal.Reset();
+    _readThread = new Thread(ReadLoop) {
+      IsBackground = true
+    };
+    _readThread.Start();
+  }
 
-        SetLed(unityTop, color);
-        SetLed(unityBottom, color);
+  private void StopReading() {
+    if (_readThread == null) return;
 
-        noteLedIndex++;
+    _stopSignal.Set();
+    _readThread.Join();
+    _readThread = null;
+  }
+
+  private void ReadLoop() {
+    string lastError = null;
+
+    while (!_stopSignal.WaitOne(0)) {
+      try {
+        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.In);
+        pipe.Connect(ConnectTimeoutMs);
+        Debug.Log("Connected to LED pipe");
+        lastError = null;
+        ReadPackets(pipe);
       }
+      catch (Exception e) {
+        if (e.Message != lastError) {
+          Debug.LogWarning("Waiting for LED pipe: " + e.Message);
+          lastError = e.Message;
+        }
+      }
+
+      _stopSignal.WaitOne(RetryDelayMs);
     }
   }
 
-  //create new color using LEDColor struct (brg) and switch the cached renderer's color to the correct one
-  void SetLed(int btn, LEDParser.LedColor ledColor) {
-    var color = new Color(ledColor.Red, ledColor.Green, ledColor.Blue);
-    if (btn < 0 || btn >= cachedRenderers.Count) {
-      return;
+  private void ReadPackets(NamedPipeClientStream pipe) {
+    while (PeekNamedPipe(pipe.SafePipeHandle, IntPtr.Zero, 0, IntPtr.Zero, out uint available, IntPtr.Zero)) {
+      if (available > 0) {
+        int bytesRead = pipe.Read(_readBuffer, 0, _readBuffer.Length);
+        _parser.Parse(_readBuffer, bytesRead);
+      }
+
+      if (_stopSignal.WaitOne(available > 0 ? 0 : 1)) return;
     }
-    var mpb = new MaterialPropertyBlock();
-    cachedRenderers[btn].GetPropertyBlock(mpb);
-    mpb.SetColor("_BaseColor", color);
-    cachedRenderers[btn].SetPropertyBlock(mpb);
   }
 
-  //stop threads and disconnect pipe
-  void OnDestroy() {
-    keepReading = false;
-    readThread?.Join();
-    pipeClient?.Dispose();
-  }
+  [DllImport("kernel32.dll", SetLastError = true)]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool PeekNamedPipe(SafePipeHandle pipe, IntPtr buffer, uint bufferSize, IntPtr bytesRead,
+    out uint bytesAvailable, IntPtr bytesLeftInMessage);
 }
