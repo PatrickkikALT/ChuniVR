@@ -17,8 +17,7 @@ public class LEDParser {
   private readonly object _lock = new();
   private readonly byte[][] _incoming = CreateBuffers();
   private readonly byte[][] _latest = CreateBuffers();
-  private readonly bool[] _hasData = new bool[3];
-  private readonly bool[] _isDirty = new bool[3];
+  private readonly int[] _versions = new int[3];
 
   private int _board = NoBoard;
   private int _count;
@@ -61,23 +60,26 @@ public class LEDParser {
     }
   }
 
-  public bool TryRead(int board, byte[] destination) {
+  /// <summary>
+  /// Copies the latest colors if they changed since the version the caller last read.
+  /// Every caller keeps its own version, so multiple components can read the same board.
+  /// </summary>
+  public bool TryRead(int board, byte[] destination, ref int version) {
     lock (_lock) {
-      if (!_isDirty[board]) return false;
+      if (_versions[board] == version) return false;
 
       Buffer.BlockCopy(_latest[board], 0, destination, 0, _latest[board].Length);
-      _isDirty[board] = false;
+      version = _versions[board];
       return true;
     }
   }
 
   private void Publish(int board) {
     lock (_lock) {
-      if (_hasData[board] && _incoming[board].AsSpan().SequenceEqual(_latest[board])) return;
+      if (_versions[board] > 0 && _incoming[board].AsSpan().SequenceEqual(_latest[board])) return;
 
       (_incoming[board], _latest[board]) = (_latest[board], _incoming[board]);
-      _hasData[board] = true;
-      _isDirty[board] = true;
+      _versions[board]++;
     }
   }
 

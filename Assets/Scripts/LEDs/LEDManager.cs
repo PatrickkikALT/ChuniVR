@@ -20,6 +20,7 @@ public class LEDManager : MonoBehaviour {
 
   public List<GameObject> sortedChildren = new();
   public List<Renderer> cachedRenderers = new();
+  public LayerMask cellLayer;
 
   private readonly LEDParser _parser = new();
   private readonly byte[] _readBuffer = new byte[4096];
@@ -27,6 +28,7 @@ public class LEDManager : MonoBehaviour {
   private readonly ManualResetEvent _stopSignal = new(false);
   private MaterialPropertyBlock _propertyBlock;
   private Thread _readThread;
+  private int _sliderVersion;
 
   void Start() {
     _propertyBlock = new MaterialPropertyBlock();
@@ -34,7 +36,8 @@ public class LEDManager : MonoBehaviour {
 
     //get every active cell
     foreach (Transform t in transform) {
-      sortedChildren.Add(t.gameObject);
+      if (t.gameObject.layer == LayerMask.NameToLayer("Cell"))
+        sortedChildren.Add(t.gameObject);
     }
 
     //sort them by their respective button ids.
@@ -61,12 +64,12 @@ public class LEDManager : MonoBehaviour {
     StopReading();
   }
 
-  public bool TryReadBoard(int board, byte[] destination) {
-    return _parser.TryRead(board, destination);
+  public bool TryReadBoard(int board, byte[] destination, ref int version) {
+    return _parser.TryRead(board, destination, ref version);
   }
 
   private void Update() {
-    if (!TryReadBoard(LEDParser.SliderBoard, _sliderColors)) return;
+    if (!TryReadBoard(LEDParser.SliderBoard, _sliderColors, ref _sliderVersion)) return;
 
     for (int key = 0; key < SliderKeyCount; key++) {
       int offset = key * 6;

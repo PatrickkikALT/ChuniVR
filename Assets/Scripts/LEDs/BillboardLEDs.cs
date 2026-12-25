@@ -14,6 +14,8 @@ public class BillboardLEDs : MonoBehaviour {
   private readonly byte[] _leftColors = new byte[LEDParser.LeftBoardSize];
   private readonly byte[] _rightColors = new byte[LEDParser.RightBoardSize];
   private Texture2D _ledTexture;
+  private int _leftVersion;
+  private int _rightVersion;
 
   private void Start() {
     _ledTexture = new Texture2D(Columns, Rows, TextureFormat.RGBA32, false) {
@@ -29,8 +31,8 @@ public class BillboardLEDs : MonoBehaviour {
   }
 
   private void Update() {
-    bool leftChanged = ledManager.TryReadBoard(LEDParser.LeftBoard, _leftColors);
-    bool rightChanged = ledManager.TryReadBoard(LEDParser.RightBoard, _rightColors);
+    bool leftChanged = ledManager.TryReadBoard(LEDParser.LeftBoard, _leftColors, ref _leftVersion);
+    bool rightChanged = ledManager.TryReadBoard(LEDParser.RightBoard, _rightColors, ref _rightVersion);
     if (!leftChanged && !rightChanged) return;
 
     var pixels = _ledTexture.GetRawTextureData<Color32>();
